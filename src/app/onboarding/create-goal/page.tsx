@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation'
 import { useAuth } from '@/lib/AuthContext'
 import { dbHelpers } from '@/lib/security/enhanced-db-helpers'
 import { Calendar, Target, TrendingUp } from 'lucide-react'
+import { getLocalDateString } from '@/lib/utils'
+import { daysUntilEvent, suggestedWorkoutCount } from '@/lib/onboarding'
 
 export default function CreateFirstGoalPage(): React.ReactElement {
   const router = useRouter()
@@ -37,13 +39,14 @@ export default function CreateFirstGoalPage(): React.ReactElement {
     loadSettings()
   }, [])
 
+  // Calendar dates are local 'YYYY-MM-DD' strings from getLocalDateString(), compared as strings.
+  const today = getLocalDateString()
+  const daysUntil = eventDate ? daysUntilEvent(today, eventDate) : null
+
   // Auto-calculate suggested workouts when date changes
   useEffect(() => {
     if (eventDate) {
-      const today = new Date()
-      const event = new Date(eventDate)
-      const weeksRemaining = Math.max(0.1, (event.getTime() - today.getTime()) / (7 * 24 * 60 * 60 * 1000))
-      const suggested = Math.ceil(weeksRemaining * weeklyFrequency)
+      const suggested = suggestedWorkoutCount(getLocalDateString(), eventDate, weeklyFrequency)
       setSuggestedWorkouts(suggested)
       
       // Auto-fill target only if the user hasn't manually touched this field yet.
@@ -193,13 +196,13 @@ export default function CreateFirstGoalPage(): React.ReactElement {
               type="date"
               value={eventDate}
               onChange={(e) => setEventDate(e.target.value)}
-              min={new Date().toISOString().split('T')[0]}
+              min={today}
               className="w-full p-4 rounded-xl bg-white text-gray-800 focus:ring-2 focus:ring-green-400 focus:outline-none text-lg"
               disabled={isSubmitting}
             />
-            {eventDate && (
+            {daysUntil !== null && (
               <p className="text-white text-opacity-80 text-sm mt-2">
-                📅 {Math.ceil((new Date(eventDate).getTime() - new Date().getTime()) / (24 * 60 * 60 * 1000))} days until your event
+                📅 {daysUntil} days until your event
               </p>
             )}
           </div>
