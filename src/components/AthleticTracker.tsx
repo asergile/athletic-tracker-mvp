@@ -173,8 +173,8 @@ const LogWorkoutView: React.FC<LogWorkoutViewProps> = ({
       <div className="px-4 pt-12 pb-6">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h1 className="text-3xl font-bold text-white mb-2">Log Workout</h1>
-            <p className="text-blue-200">Keep the momentum going</p>
+            <h1 className="text-2xl font-bold text-white mb-1">Log</h1>
+            <p className="text-blue-200 text-sm">Keep it going</p>
           </div>
           <StandardNavigation 
             currentPage="dashboard" 
@@ -187,6 +187,8 @@ const LogWorkoutView: React.FC<LogWorkoutViewProps> = ({
                 window.location.href = '/profile'
               } else if (view === 'history') {
                 window.location.href = '/history'
+              } else if (view === 'journal') {
+                window.location.href = '/journal'
               }
             }} 
           />

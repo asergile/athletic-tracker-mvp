@@ -390,8 +390,8 @@ export default function GoalsPage(): React.ReactElement {
       <div className="px-4 pt-12 pb-8">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h1 className="text-3xl font-bold text-white mb-2">Goals & Events</h1>
-            <p className="text-green-200">Train toward concrete goals</p>
+            <h1 className="text-2xl font-bold text-white mb-1">Goals</h1>
+            <p className="text-green-200 text-sm">And events</p>
           </div>
           <StandardNavigation 
             currentPage="goals" 
@@ -402,6 +402,8 @@ export default function GoalsPage(): React.ReactElement {
                 router.push('/profile')
               } else if (view === 'history') {
                 router.push('/history')
+              } else if (view === 'journal') {
+                router.push('/journal')
               }
             }} 
           />

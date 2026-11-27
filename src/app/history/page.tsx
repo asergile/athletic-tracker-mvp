@@ -333,12 +333,12 @@ export default function HistoryPage(): React.ReactElement {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-      {/* Header with Standardized 5-Icon Navigation */}
+      {/* Header */}
       <div className="px-4 pt-12 pb-6">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white mb-1 sm:mb-2">Workout History</h1>
-            <p className="text-purple-200 text-sm sm:text-base">Track your progress</p>
+            <h1 className="text-2xl font-bold text-white mb-1">History</h1>
+            <p className="text-purple-200 text-sm">Every workout</p>
           </div>
           <StandardNavigation currentPage="history" />
         </div>
