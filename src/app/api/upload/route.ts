@@ -71,9 +71,9 @@ async function transcribeWithAssemblyAI(audioFile: File): Promise<string> {
     transcriptData = await statusResponse.json()
 
     if (transcriptData.status === 'completed') {
-      return transcriptData.text || '[No speech detected]'
+      return transcriptData.text || ''
     } else if (transcriptData.status === 'error') {
-      throw new Error(`Transcription failed: ${transcriptData.error}`)
+      throw new Error(`AssemblyAI transcript error: ${transcriptData.error}`)
     }
 
     // Wait 5 seconds before checking again
@@ -84,18 +84,16 @@ async function transcribeWithAssemblyAI(audioFile: File): Promise<string> {
   throw new Error('Transcription timed out')
 }
 
-// Process workout transcript into structured data
-async function processWorkoutTranscript(transcript: string): Promise<{
-  structuredWorkout: any;
-  summary: string;
-}> {
+// Process a transcript into the stored workout_analysis. Never throws and
+// never stores error text: a failure is stored as { analysisType: 'fallback' }.
+async function processWorkoutTranscript(transcript: string): Promise<Record<string, unknown>> {
   // Load prompt dynamically from the prompt management system
   let basePrompt: string;
   try {
     basePrompt = await PromptManager.loadPrompt('workout-processing');
   } catch (error) {
     console.error('Failed to load workout processing prompt:', error);
-    throw new Error('Prompt loading failed');
+    return { analysisType: 'fallback' };
   }
 
   const WORKOUT_ANALYSIS_PROMPT = `${basePrompt}
@@ -117,54 +115,27 @@ ${transcript}`;
     });
 
     const analysisText = completion.content[0]?.type === 'text' ? completion.content[0].text : '';
-    
-    // Check if LLM rejected the transcript as non-workout content
+
+    // The prompt answers with exactly NO_WORKOUT_DETECTED when the note has no
+    // connection to training. Store only the type and the transcript.
     if (analysisText.trim() === 'NO_WORKOUT_DETECTED') {
-      throw new Error('TRANSCRIPT_NOT_WORKOUT');
+      return { analysisType: 'rejected', rawTranscript: transcript };
     }
-    
-    // Store the markdown analysis directly
-    const structuredWorkout = {
+
+    // An empty answer is a failed analysis, not an empty journal entry.
+    if (analysisText.trim() === '') {
+      return { analysisType: 'fallback' };
+    }
+
+    return {
       markdownAnalysis: analysisText,
       rawTranscript: transcript,
       analysisType: 'markdown_format'
     };
-
-    // Create summary from the first line of analysis
-    const firstLine = analysisText.split('\n')[0] || 'Workout analysis completed';
-    const summary = firstLine.replace(/^#\s*/, ''); // Remove markdown header
-
-    return {
-      structuredWorkout,
-      summary
-    };
-
   } catch (error) {
+    // Logged server-side only; no error text is stored or returned.
     console.error('LLM analysis failed:', error);
-    
-    // Special handling for rejected non-workout transcripts
-    if (error instanceof Error && error.message === 'TRANSCRIPT_NOT_WORKOUT') {
-      return {
-        structuredWorkout: {
-          markdownAnalysis: `# Not a Workout\n\nThe voice note did not contain workout information.\n\n**Raw Transcript:**\n${transcript}`,
-          rawTranscript: transcript,
-          analysisType: 'rejected',
-          error: 'NO_WORKOUT_DETECTED'
-        },
-        summary: 'Not a workout (no exercise information detected)'
-      };
-    }
-    
-    // Fallback for other errors
-    return {
-    structuredWorkout: {
-    markdownAnalysis: `# Workout Analysis Failed\n\n**Raw Transcript:**\n${transcript}\n\n**Error:** ${error instanceof Error ? error.message : 'Unknown error'}`,
-    rawTranscript: transcript,
-    analysisType: 'fallback',
-    error: error instanceof Error ? error.message : 'Unknown error'
-    },
-    summary: `Raw transcript (analysis failed): ${transcript.substring(0, 100)}...`
-    };
+    return { analysisType: 'fallback' };
   }
 }
 
@@ -215,70 +186,41 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Workout not found or access denied' }, { status: 404 })
     }
 
-    // Transcribe audio with AssemblyAI
+    // Transcribe audio with AssemblyAI. On failure nothing is written.
     let transcription: string
     try {
       transcription = await transcribeWithAssemblyAI(audioFile)
     } catch (transcriptionError) {
       console.error('AssemblyAI transcription failed:', transcriptionError)
-      
-      // Fallback to saving that audio was received but transcription failed
-      const fallbackText = `[Voice note recorded at ${new Date().toLocaleString()}] - Transcription failed: ${transcriptionError instanceof Error ? transcriptionError.message : 'Unknown error'}`
-      
-      const { error: updateError } = await supabaseAdmin
-        .from('workouts')
-        .update({ 
-          voice_transcription: fallbackText,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', workoutId)
-
-      if (updateError) {
-        console.error('Failed to update workout with fallback:', updateError)
-        return NextResponse.json({ error: 'Failed to save voice note' }, { status: 500 })
-      }
-
-      return NextResponse.json({
-        success: false,
-        transcription: fallbackText,
-        workoutId: workoutId,
-        error: 'Transcription failed but audio was received'
-      }, { status: 500 })
+      return NextResponse.json({ error: 'transcription_failed' }, { status: 502 })
     }
 
-    // Process workout analysis with LLM
-    let workoutAnalysis: { structuredWorkout: any; summary: string }
-    try {
-      workoutAnalysis = await processWorkoutTranscript(transcription)
-    } catch (analysisError) {
-      console.error('Workout analysis failed:', analysisError)
-      // Continue with just transcription if analysis fails
-      workoutAnalysis = {
-        structuredWorkout: { error: 'Analysis failed' },
-        summary: `Raw transcript: ${transcription.substring(0, 100)}...`
-      }
+    // No speech: nothing is written; the athlete records again.
+    if (transcription.trim() === '' || transcription.trim() === '[No speech detected]') {
+      return NextResponse.json({ error: 'no_speech' }, { status: 422 })
     }
+
+    const workoutAnalysis = await processWorkoutTranscript(transcription)
 
     // Update workout with transcription and analysis
     const { error: updateError } = await supabaseAdmin
       .from('workouts')
       .update({ 
         voice_transcription: transcription,
-        workout_analysis: workoutAnalysis.structuredWorkout,
+        workout_analysis: workoutAnalysis,
         updated_at: new Date().toISOString()
       })
       .eq('id', workoutId)
 
     if (updateError) {
       console.error('Failed to update workout with transcription:', updateError)
-      return NextResponse.json({ error: 'Failed to save voice note' }, { status: 500 })
+      return NextResponse.json({ error: 'server_error' }, { status: 500 })
     }
 
     return NextResponse.json({
       success: true,
       transcription: transcription,
-      workoutAnalysis: workoutAnalysis.structuredWorkout,
-      analysisSummary: workoutAnalysis.summary,
+      workoutAnalysis: workoutAnalysis,
       workoutId: workoutId,
       audioSize: audioFile.size,
       audioType: audioFile.type
@@ -286,9 +228,6 @@ export async function POST(request: NextRequest) {
 
   } catch (error) {
     console.error('Upload API error:', error)
-    return NextResponse.json({ 
-      error: 'Internal server error',
-      details: error instanceof Error ? error.message : 'Unknown error'
-    }, { status: 500 })
+    return NextResponse.json({ error: 'server_error' }, { status: 500 })
   }
 }

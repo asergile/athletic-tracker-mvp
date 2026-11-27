@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useAuth } from '../../../hooks/useAuth'
 import { supabase } from '../../../lib/supabase'
@@ -10,6 +10,11 @@ import VoiceRecorder from '../../../components/VoiceRecorder'
 import { Calendar, Clock, Route, Edit2, Plus, BarChart3, Flag, User, ChevronLeft, ChevronRight } from 'lucide-react'
 import StandardNavigation from '../../../components/StandardNavigation'
 import FeedbackButton from '@/components/FeedbackButton'
+import { JournalEntryBody } from '@/components/JournalEntry'
+import { analysisView, isRealVoiceNote } from '@/lib/journalEntry'
+import { UploadErrorKind, uploadErrorKind, uploadErrorMessage } from '@/lib/voiceNote'
+
+const SAVE_CHANGES_FAILED = "Couldn't save your changes. Try again."
 
 
 
@@ -70,9 +75,15 @@ export default function VoiceAnalysisPage() {
   const [currentWorkoutIndex, setCurrentWorkoutIndex] = useState<number>(-1)
   const [transcriptionResult, setTranscriptionResult] = useState<string>('')
   const [workoutAnalysis, setWorkoutAnalysis] = useState<any>(null)
-  const [analysisSummary, setAnalysisSummary] = useState<string>('')
   const [isUploading, setIsUploading] = useState(false)
   const [error, setError] = useState<string>('')
+  // Upload failure on this page: no speech, or couldn't save (Try again resends the same recording)
+  const [uploadError, setUploadError] = useState<{ kind: UploadErrorKind; message: string } | null>(null)
+  const lastRecordingRef = useRef<Blob | null>(null)
+  const uploadingRef = useRef(false)
+  // "Try again" on a failed journal entry
+  const [retryState, setRetryState] = useState<'idle' | 'running' | 'failed'>('idle')
+  const retryingRef = useRef(false)
   const [isEditing, setIsEditing] = useState(false)
   const [editedTranscription, setEditedTranscription] = useState<string>('')
   const [isEditingAnalysis, setIsEditingAnalysis] = useState(false)
@@ -118,13 +129,10 @@ export default function VoiceAnalysisPage() {
         const voiceIndex = workoutsWithVoice.findIndex(w => w.id === workoutId)
         setCurrentWorkoutIndex(voiceIndex)
         
-        // Load existing voice data if available
-        if (foundWorkout.voice_transcription) {
-          setTranscriptionResult(foundWorkout.voice_transcription)
-        }
-        if (foundWorkout.workout_analysis) {
-          setWorkoutAnalysis(foundWorkout.workout_analysis)
-        }
+        // Load existing voice data. Old rows may hold failure text instead of
+        // a note; isRealVoiceNote treats those as "no voice note yet".
+        setTranscriptionResult(foundWorkout.voice_transcription || '')
+        setWorkoutAnalysis(foundWorkout.workout_analysis || null)
       } else {
         setError('Workout not found')
       }
@@ -239,55 +247,110 @@ export default function VoiceAnalysisPage() {
     }
   }
 
-  // Voice upload handler
+  // Voice upload handler. Server text is never shown: failures map to
+  // "no speech" or "couldn't save" (uploadErrorMessage).
   const handleVoiceUpload = async (audioBlob: Blob) => {
-    if (!workoutId || !user) {
-      setError('No workout found for journal entry')
-      return
-    }
+    if (!workoutId || !user || uploadingRef.current) return
 
+    uploadingRef.current = true
+    lastRecordingRef.current = audioBlob
     setIsUploading(true)
     setError('')
-    setTranscriptionResult('')
+    setUploadError(null)
+
+    const fail = (status: number, body: unknown) =>
+      setUploadError({ kind: uploadErrorKind(status, body), message: uploadErrorMessage(status, body) })
 
     try {
-      // Get auth token
       const { data: { session } } = await supabase.auth.getSession()
       if (!session?.access_token) {
-        throw new Error('No valid session found')
+        fail(0, null)
+        return
       }
 
-      // Create form data
       const formData = new FormData()
       formData.append('audio', audioBlob, 'workout-journal-entry.webm')
       formData.append('workoutId', workoutId)
 
-      // Upload and transcribe
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: formData
-      })
-
-      const result = await response.json()
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Upload failed')
+      let response: Response
+      try {
+        response = await fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+          body: formData
+        })
+      } catch {
+        fail(0, null)
+        return
       }
 
+      let result: any = null
+      try {
+        result = await response.json()
+      } catch {
+        result = null
+      }
+
+      if (!response.ok || !result || result.success !== true || typeof result.transcription !== 'string') {
+        fail(response.status, result)
+        return
+      }
+
+      lastRecordingRef.current = null
       setTranscriptionResult(result.transcription)
-      setWorkoutAnalysis(result.workoutAnalysis)
-      setAnalysisSummary(result.analysisSummary)
-      
+      setWorkoutAnalysis(result.workoutAnalysis || null)
+      setRetryState('idle')
+
       // Refresh workout to show updated transcription
       await loadWorkoutAndVoiceWorkouts()
-
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed')
+    } catch {
+      fail(0, null)
     } finally {
+      uploadingRef.current = false
       setIsUploading(false)
+    }
+  }
+
+  // "Try again" on a failed journal entry: re-run the analysis on the saved transcript.
+  const handleRetryAnalysis = async () => {
+    if (!workoutId || !user || retryingRef.current || !isRealVoiceNote(transcriptionResult)) return
+
+    retryingRef.current = true
+    setRetryState('running')
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        setRetryState('failed')
+        return
+      }
+
+      const response = await fetch('/api/reanalyze', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ workoutId, transcription: transcriptionResult })
+      })
+      let result: any = null
+      try {
+        result = await response.json()
+      } catch {
+        result = null
+      }
+
+      if (!response.ok || !result || result.success !== true || analysisView(result.workoutAnalysis) === 'failed') {
+        setRetryState('failed')
+        return
+      }
+
+      setWorkoutAnalysis(result.workoutAnalysis)
+      setRetryState('idle')
+      await loadWorkoutAndVoiceWorkouts()
+    } catch {
+      setRetryState('failed')
+    } finally {
+      retryingRef.current = false
     }
   }
 
@@ -334,21 +397,21 @@ export default function VoiceAnalysisPage() {
       const result = await response.json()
 
       if (!response.ok) {
-        throw new Error(result.error || 'Re-analysis failed')
+        throw new Error('Re-analysis failed')
       }
 
       // Update state with new analysis
       setTranscriptionResult(editedTranscription)
       setWorkoutAnalysis(result.workoutAnalysis)
-      setAnalysisSummary(result.analysisSummary)
+      setRetryState('idle')
       setIsEditing(false)
       setEditedTranscription('')
       
       // Refresh workout
       await loadWorkoutAndVoiceWorkouts()
 
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Re-analysis failed')
+    } catch {
+      setError(SAVE_CHANGES_FAILED)
     } finally {
       setIsUploading(false)
     }
@@ -356,7 +419,7 @@ export default function VoiceAnalysisPage() {
 
   // Edit analysis handler
   const handleEditAnalysis = () => {
-    if (workoutAnalysis?.markdownAnalysis) {
+    if (analysisView(workoutAnalysis) === 'entry') {
       setEditedAnalysis(workoutAnalysis.markdownAnalysis)
       setIsEditingAnalysis(true)
     }
@@ -396,10 +459,8 @@ export default function VoiceAnalysisPage() {
         })
       })
 
-      const result = await response.json()
-
       if (!response.ok) {
-        throw new Error(result.error || 'Analysis update failed')
+        throw new Error('Analysis update failed')
       }
 
       // Update state with edited analysis
@@ -414,8 +475,8 @@ export default function VoiceAnalysisPage() {
       // Refresh workout
       await loadWorkoutAndVoiceWorkouts()
 
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Analysis update failed')
+    } catch {
+      setError(SAVE_CHANGES_FAILED)
     } finally {
       setIsUploading(false)
     }
@@ -444,6 +505,8 @@ export default function VoiceAnalysisPage() {
 
   const ratingConfig = workout ? ratingLabels[workout.rating] : null
   const datesWithData = getDatesWithData()
+  const hasVoiceNote = isRealVoiceNote(transcriptionResult)
+  const journalView = hasVoiceNote ? analysisView(workoutAnalysis) : 'none'
   
   // Calendar rendering
   const renderCalendar = () => {
@@ -679,14 +742,32 @@ export default function VoiceAnalysisPage() {
           </div>
         )}
 
-        {/* Voice Recording Section - only show if no transcription exists */}
-        {!transcriptionResult && (
+        {/* Voice Recording Section - shown until there's a real voice note
+            (old rows holding failure text count as "no voice note yet") */}
+        {!hasVoiceNote && (
           <div className="bg-white rounded-2xl p-6 shadow-xl mb-8">
-            <h3 className="text-xl font-bold text-gray-800 mb-4">Add Journal Entry</h3>
+            <h3 className="text-xl font-bold text-gray-800 mb-4">Add a voice note</h3>
             
             {isUploading && (
-              <div className="mb-4 p-3 bg-blue-100 border border-blue-400 text-blue-700 rounded">
-                Uploading and transcribing audio...
+              <div className="mb-4 p-3 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg">
+                Turning your note into a journal entry…
+              </div>
+            )}
+
+            {uploadError && !isUploading && (
+              <div className="mb-4 space-y-3">
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg">
+                  {uploadError.message}
+                </div>
+                {uploadError.kind === 'save_failed' && lastRecordingRef.current && (
+                  <button
+                    onClick={() => { if (lastRecordingRef.current) handleVoiceUpload(lastRecordingRef.current) }}
+                    disabled={isUploading}
+                    className="w-full py-3 px-4 bg-purple-600 text-white rounded-xl font-semibold hover:bg-purple-700 disabled:opacity-50"
+                  >
+                    Try again
+                  </button>
+                )}
               </div>
             )}
 
@@ -698,10 +779,10 @@ export default function VoiceAnalysisPage() {
         )}
 
         {/* Transcription Result */}
-        {transcriptionResult && (
+        {hasVoiceNote && (
           <div className="bg-white rounded-2xl p-6 shadow-xl mb-8">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-gray-800">Transcription Result</h3>
+              <h3 className="text-xl font-bold text-gray-800">Your voice note</h3>
               {!isEditing && (
                 <button
                   onClick={handleEditTranscription}
@@ -747,12 +828,12 @@ export default function VoiceAnalysisPage() {
           </div>
         )}
 
-        {/* AI Workout Analysis */}
-        {workoutAnalysis && (
+        {/* Journal entry */}
+        {journalView !== 'none' && (
           <div className="bg-white rounded-2xl p-6 shadow-xl mb-8">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-gray-800">AI Workout Analysis</h3>
-              {!isEditingAnalysis && workoutAnalysis.markdownAnalysis && (
+              <h3 className="text-xl font-bold text-gray-800">Journal entry</h3>
+              {!isEditingAnalysis && journalView === 'entry' && (
                 <button
                   onClick={handleEditAnalysis}
                   className="flex items-center space-x-2 px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
@@ -764,11 +845,6 @@ export default function VoiceAnalysisPage() {
               )}
             </div>
             
-            {analysisSummary && (
-              <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded">
-                <p className="text-blue-800 font-medium">{analysisSummary}</p>
-              </div>
-            )}
 
             {isEditingAnalysis ? (
               <div className="space-y-4">
@@ -796,27 +872,13 @@ export default function VoiceAnalysisPage() {
                 </div>
               </div>
             ) : (
-              <>
-                {/* Display markdown analysis */}
-                {workoutAnalysis.markdownAnalysis ? (
-                  <div className="prose prose-sm max-w-none">
-                    <pre className="whitespace-pre-wrap text-sm text-gray-800 font-mono bg-gray-50 p-4 rounded border overflow-x-auto">
-{workoutAnalysis.markdownAnalysis}
-                    </pre>
-                  </div>
-                ) : (
-                  <div className="text-gray-500 italic">
-                    No structured analysis available. Legacy format detected.
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Error Display */}
-            {workoutAnalysis.error && (
-              <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded">
-                <p className="text-yellow-800"><strong>Analysis Error:</strong> {workoutAnalysis.error}</p>
-              </div>
+              <JournalEntryBody
+                view={journalView}
+                text={workoutAnalysis?.markdownAnalysis}
+                retryState={retryState}
+                onRetry={handleRetryAnalysis}
+                disabled={isUploading}
+              />
             )}
           </div>
         )}
