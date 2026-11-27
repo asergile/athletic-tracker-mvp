@@ -12,7 +12,7 @@ import StandardNavigation from '../../../components/StandardNavigation'
 import FeedbackButton from '@/components/FeedbackButton'
 import { JournalEntryBody } from '@/components/JournalEntry'
 import { analysisView, isRealVoiceNote } from '@/lib/journalEntry'
-import { UploadErrorKind, uploadErrorKind, uploadErrorMessage } from '@/lib/voiceNote'
+import { UploadErrorKind, uploadErrorKind, uploadErrorMessage, uploadVoiceNote } from '@/lib/voiceNote'
 
 const SAVE_CHANGES_FAILED = "Couldn't save your changes. Try again."
 
@@ -268,37 +268,16 @@ export default function VoiceAnalysisPage() {
         return
       }
 
-      const formData = new FormData()
-      formData.append('audio', audioBlob, 'workout-journal-entry.webm')
-      formData.append('workoutId', workoutId)
-
-      let response: Response
-      try {
-        response = await fetch('/api/upload', {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${session.access_token}` },
-          body: formData
-        })
-      } catch {
-        fail(0, null)
-        return
-      }
-
-      let result: any = null
-      try {
-        result = await response.json()
-      } catch {
-        result = null
-      }
-
-      if (!response.ok || !result || result.success !== true || typeof result.transcription !== 'string') {
-        fail(response.status, result)
+      // Same upload path as the after-log popup, including the 125s client timeout.
+      const outcome = await uploadVoiceNote(audioBlob, 'workout-journal-entry.webm', workoutId, session.access_token)
+      if (!outcome.ok) {
+        setUploadError({ kind: outcome.kind, message: outcome.message })
         return
       }
 
       lastRecordingRef.current = null
-      setTranscriptionResult(result.transcription)
-      setWorkoutAnalysis(result.workoutAnalysis || null)
+      setTranscriptionResult(outcome.transcription)
+      setWorkoutAnalysis(outcome.workoutAnalysis || null)
       setRetryState('idle')
 
       // Refresh workout to show updated transcription

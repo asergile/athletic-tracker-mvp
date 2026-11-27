@@ -1,5 +1,57 @@
 import { describe, it, expect } from 'vitest'
-import { NO_SPEECH_MESSAGE, SAVE_FAILED_MESSAGE, uploadErrorKind, uploadErrorMessage } from '../voiceNote'
+import {
+  MIC_DENIED_MESSAGE,
+  MIC_FAILED_MESSAGE,
+  micErrorMessage,
+  NO_SPEECH_MESSAGE,
+  popupVariant,
+  SAVE_FAILED_MESSAGE,
+  uploadErrorKind,
+  uploadErrorMessage
+} from '../voiceNote'
+
+describe('popupVariant', () => {
+  it('is first with no workouts', () => {
+    expect(popupVariant([])).toBe('first')
+    expect(popupVariant(null)).toBe('first')
+    expect(popupVariant(undefined)).toBe('first')
+  })
+
+  it('is first when no workout has a voice note', () => {
+    expect(popupVariant([{}, { voice_transcription: null }, { voice_transcription: '' }])).toBe('first')
+  })
+
+  it('is first when every transcript is a stored failure or empty', () => {
+    expect(popupVariant([
+      { voice_transcription: '[Voice note recorded at 11/2/2026, 7:14:03 PM] - Transcription failed: Upload failed' },
+      { voice_transcription: '[No speech detected]' },
+      { voice_transcription: '   ' }
+    ])).toBe('first')
+  })
+
+  it('is normal once one workout has a real note', () => {
+    expect(popupVariant([
+      { voice_transcription: '[No speech detected]' },
+      { voice_transcription: 'Main set was 10 by 100 free.' }
+    ])).toBe('normal')
+  })
+})
+
+describe('micErrorMessage', () => {
+  it('says access is off when the browser refuses', () => {
+    expect(micErrorMessage({ name: 'NotAllowedError' })).toBe(MIC_DENIED_MESSAGE)
+    expect(micErrorMessage({ name: 'SecurityError' })).toBe(MIC_DENIED_MESSAGE)
+    expect(micErrorMessage({ name: 'PermissionDeniedError' })).toBe(MIC_DENIED_MESSAGE)
+  })
+
+  it('says it could not start for anything else', () => {
+    expect(micErrorMessage({ name: 'NotFoundError' })).toBe(MIC_FAILED_MESSAGE)
+    expect(micErrorMessage({ name: 'NotReadableError' })).toBe(MIC_FAILED_MESSAGE)
+    expect(micErrorMessage(new Error('boom'))).toBe(MIC_FAILED_MESSAGE)
+    expect(micErrorMessage(null)).toBe(MIC_FAILED_MESSAGE)
+    expect(micErrorMessage('string')).toBe(MIC_FAILED_MESSAGE)
+  })
+})
 
 describe('uploadErrorMessage', () => {
   it('maps no_speech to the no-speech message', () => {

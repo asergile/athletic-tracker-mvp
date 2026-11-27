@@ -1,12 +1,14 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { Plus, Calendar, Clock, Activity, User, Flag, LogOut, BarChart3, Mic } from 'lucide-react';
+import { Plus, Calendar, Clock, Activity, User, Flag, LogOut, BarChart3 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '../lib/AuthContext';
 import { supabase } from '../lib/supabase';
 import { dbHelpers } from '../lib/security/enhanced-db-helpers';
 import FeedbackButton from './FeedbackButton';
 import VoiceRecorder from './VoiceRecorder';
+import AfterLogPopup from './AfterLogPopup';
+import { popupVariant, UploadErrorKind, uploadVoiceNote, SAVE_FAILED_MESSAGE } from '../lib/voiceNote';
 import StandardNavigation from './StandardNavigation';
 import ActivityGrid from './ActivityGrid';
 import { getLocalDateString, parseDateParam } from '../lib/utils';
@@ -21,6 +23,8 @@ interface Workout {
   distance?: number;
   distance_unit?: string;
   created_at: string;
+  // Loaded with select('*'); used to pick the after-log popup version.
+  voice_transcription?: string | null;
 }
 
 interface CurrentWorkout {
@@ -120,6 +124,8 @@ interface LogWorkoutViewProps {
 
 // ===== CONSTANTS =====
 const defaultWorkoutTypes: string[] = ['Walking', 'Running', 'Swimming', 'Dryland'];
+
+const SAVE_WORKOUT_FAILED = "Couldn't save your workout. Check your connection and try again.";
 
 const distanceUnits: DistanceUnits = {
   cardio: ['miles', 'kilometers'],
@@ -396,7 +402,13 @@ const AthleticTracker: React.FC = () => {
   // Voice integration state
   const [showVoiceExpanded, setShowVoiceExpanded] = useState<boolean>(false);
   const [isVoiceUploading, setIsVoiceUploading] = useState<boolean>(false);
-  const [voiceError, setVoiceError] = useState<string>('');
+  const [voiceError, setVoiceError] = useState<{ kind: UploadErrorKind; message: string } | null>(null);
+  // The last recording, kept so "Try again" resends the same audio.
+  const lastRecordingRef = useRef<Blob | null>(null);
+  const voiceUploadingRef = useRef<boolean>(false);
+  // Set when the athlete closes the popup; an upload still in flight then
+  // finishes quietly instead of navigating away from the Log page.
+  const popupDismissedRef = useRef<boolean>(false);
   const [lastLoggedWorkoutId, setLastLoggedWorkoutId] = useState<string | null>(null);
   
   // Workout state
@@ -621,6 +633,7 @@ const AthleticTracker: React.FC = () => {
     
     setIsSubmitting(true);
     setError('');
+    setLastLoggedWorkoutId(null);
 
     try {
       const workoutData = {
@@ -633,16 +646,25 @@ const AthleticTracker: React.FC = () => {
       };
 
       const workoutResponse = await dbHelpers.createWorkout(workoutData);
-      
-      if (workoutResponse.data) {
-        setLastLoggedWorkoutId(workoutResponse.data.id);
+
+      // Not saved: no popup, and the form keeps everything entered.
+      if (workoutResponse.error || !workoutResponse.data?.id) {
+        setError(SAVE_WORKOUT_FAILED);
+        return;
       }
-      
+      setLastLoggedWorkoutId(workoutResponse.data.id);
+
+      // The workout is saved, so the popup shows even if this reload fails.
+      // getUserWorkouts returns [] with an error rather than throwing, so only
+      // replace the list when the reload worked.
       const updatedWorkoutsResponse = await dbHelpers.getUserWorkouts();
-      if (updatedWorkoutsResponse.data) {
+      if (!updatedWorkoutsResponse.error && updatedWorkoutsResponse.data) {
         setWorkouts(updatedWorkoutsResponse.data);
       }
-      
+
+      lastRecordingRef.current = null;
+      popupDismissedRef.current = false;
+      setVoiceError(null);
       setShowSuccess(true);
       setShowVoiceExpanded(false);
       setCurrentWorkout({
@@ -657,7 +679,7 @@ const AthleticTracker: React.FC = () => {
       
     } catch (error) {
       console.error('Error submitting workout:', error);
-      setError('Failed to save workout. Please try again.');
+      setError(SAVE_WORKOUT_FAILED);
     } finally {
       setIsSubmitting(false);
     }
@@ -901,145 +923,81 @@ const AthleticTracker: React.FC = () => {
     }
   }, [signOut]);
 
-  // Voice note handlers with TypeScript
+  // ===== After-log popup (Phase 6a: P1-P3) =====
+  const variant = useMemo(() => popupVariant(workouts), [workouts]);
+
   const handleAddVoiceNote = useCallback((): void => {
+    popupDismissedRef.current = false;
+    setVoiceError(null);
     setShowVoiceExpanded(true);
-    setVoiceError(''); // Clear any previous errors
+  }, []);
+
+  // "Skip this time" / "Not now": close the popup and stay on the Log page.
+  const handleDismissPopup = useCallback((): void => {
+    popupDismissedRef.current = true;
+    lastRecordingRef.current = null;
+    setVoiceError(null);
+    setShowSuccess(false);
+    setShowVoiceExpanded(false);
   }, []);
 
   const handleVoiceUpload = useCallback(async (audioBlob: Blob): Promise<void> => {
-    if (!lastLoggedWorkoutId || !user) {
-      setVoiceError('No workout found for voice note');
-      return;
-    }
+    if (!lastLoggedWorkoutId || !user || voiceUploadingRef.current) return;
 
+    voiceUploadingRef.current = true;
+    lastRecordingRef.current = audioBlob;
     setIsVoiceUploading(true);
-    setVoiceError('');
+    setVoiceError(null);
 
     try {
-      // Get auth token
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) {
-        throw new Error('No valid session found');
+        if (!popupDismissedRef.current) setVoiceError({ kind: 'save_failed', message: SAVE_FAILED_MESSAGE });
+        return;
       }
 
-      // Create form data
-      const formData = new FormData();
-      formData.append('audio', audioBlob, 'workout-voice-note.webm');
-      formData.append('workoutId', lastLoggedWorkoutId);
+      const outcome = await uploadVoiceNote(audioBlob, 'workout-voice-note.webm', lastLoggedWorkoutId, session.access_token);
+      if (popupDismissedRef.current) return;
 
-      // Upload and transcribe
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: formData
-      });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Upload failed');
+      if (outcome.ok) {
+        lastRecordingRef.current = null;
+        window.location.href = `/voice-analysis/${lastLoggedWorkoutId}`;
+        return;
       }
-
-      // Success - redirect to voice analysis page
-      window.location.href = `/voice-analysis/${lastLoggedWorkoutId}`;
-
-    } catch (err) {
-      setVoiceError(err instanceof Error ? err.message : 'Upload failed');
+      setVoiceError({ kind: outcome.kind, message: outcome.message });
+      // No speech: nothing to resend; the recorder is ready to record again.
+      if (outcome.kind === 'no_speech') lastRecordingRef.current = null;
+    } catch {
+      if (!popupDismissedRef.current) setVoiceError({ kind: 'save_failed', message: SAVE_FAILED_MESSAGE });
     } finally {
+      voiceUploadingRef.current = false;
       setIsVoiceUploading(false);
     }
   }, [lastLoggedWorkoutId, user]);
 
-  const handleSkipToHistory = useCallback((): void => {
-    setShowSuccess(false);
-    setShowVoiceExpanded(false);
-    window.location.href = '/history';
-  }, []);
+  // P3 "Try again": resend the same recording.
+  const handleRetryVoiceUpload = useCallback((): void => {
+    if (lastRecordingRef.current) {
+      handleVoiceUpload(lastRecordingRef.current);
+    } else {
+      setVoiceError(null);
+    }
+  }, [handleVoiceUpload]);
 
-  const handleCollapseVoiceModal = useCallback((): void => {
-    setShowVoiceExpanded(false);
-    setVoiceError(''); // Clear errors when collapsing
-  }, []);
-
-  // Success message handler with TypeScript
   const handleShowSuccessMessage = useCallback((): React.ReactElement => {
     return (
-      <div className="fixed inset-0 flex items-center justify-center z-50 bg-black bg-opacity-50">
-        <div className={`bg-white rounded-3xl p-6 m-6 text-center transition-all duration-300 ${
-          showVoiceExpanded ? 'max-w-md w-full' : 'max-w-sm'
-        }`}>
-          {!showVoiceExpanded ? (
-            // Original success modal
-            <>
-              <div className="text-6xl mb-4">🎉</div>
-              <h3 className="text-2xl font-bold text-gray-800 mb-2">Workout Logged!</h3>
-              <p className="text-gray-600 mb-6">Great job keeping the momentum going!</p>
-              
-              {/* Action Buttons */}
-              <div className="flex space-x-3">
-                <button
-                  onClick={handleAddVoiceNote}
-                  className="flex-1 flex items-center justify-center space-x-2 py-3 px-4 bg-gradient-to-r from-purple-500 to-purple-600 text-white rounded-xl font-semibold hover:shadow-lg transition-all duration-200"
-                >
-                  <Mic className="w-5 h-5" />
-                  <span>Add Voice Note</span>
-                </button>
-                <button
-                  onClick={handleSkipToHistory}
-                  className="flex-1 py-3 px-4 bg-gray-100 text-gray-700 rounded-xl font-semibold hover:bg-gray-200 transition-all duration-200"
-                >
-                  Skip to History
-                </button>
-              </div>
-            </>
-          ) : (
-            // Expanded voice recording modal
-            <>
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-xl font-bold text-gray-800">Add Voice Note</h3>
-                <button
-                  onClick={handleCollapseVoiceModal}
-                  className="text-gray-500 hover:text-gray-700 p-2 rounded-full hover:bg-gray-100 transition-all"
-                >
-                  ×
-                </button>
-              </div>
-              
-              {/* Voice Recorder Component */}
-              <div className="mb-6">
-                {voiceError && (
-                  <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
-                    {voiceError}
-                  </div>
-                )}
-                
-                {isVoiceUploading && (
-                  <div className="mb-4 p-3 bg-blue-100 border border-blue-400 text-blue-700 rounded">
-                    Uploading and analyzing your voice note...
-                  </div>
-                )}
-                
-                <VoiceRecorder
-                  onRecordingComplete={handleVoiceUpload}
-                  disabled={isVoiceUploading}
-                />
-              </div>
-              
-              <button
-                onClick={handleSkipToHistory}
-                className="w-full py-3 px-4 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-xl font-semibold hover:shadow-lg transition-all duration-200"
-              >
-                Continue to History
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+      <AfterLogPopup
+        variant={variant}
+        stage={showVoiceExpanded ? 'recording' : 'logged'}
+        uploading={isVoiceUploading}
+        uploadError={voiceError}
+        onAddVoiceNote={handleAddVoiceNote}
+        onDismiss={handleDismissPopup}
+        onRetryUpload={handleRetryVoiceUpload}
+        recorder={<VoiceRecorder onRecordingComplete={handleVoiceUpload} disabled={isVoiceUploading} />}
+      />
     );
-  }, [showVoiceExpanded, handleAddVoiceNote, handleSkipToHistory, handleCollapseVoiceModal, handleVoiceUpload, voiceError, isVoiceUploading]);
+  }, [variant, showVoiceExpanded, isVoiceUploading, voiceError, handleAddVoiceNote, handleDismissPopup, handleRetryVoiceUpload, handleVoiceUpload]);
 
   // ===== RENDER =====
   // Default: Log Workout View

@@ -33,7 +33,11 @@ export class AudioRecorder {
       this.mediaRecorder.start(1000) // Collect data every second
     } catch (error) {
       console.error('Error starting recording:', error)
-      throw new Error('Failed to start recording. Please check microphone permissions.')
+      // Release the mic if it was granted before MediaRecorder failed, and
+      // rethrow the original error so callers can tell a denied permission
+      // (NotAllowedError) from other failures.
+      this.cleanup()
+      throw error
     }
   }
 

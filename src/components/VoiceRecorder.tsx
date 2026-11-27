@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Mic, Square, Play, Pause, Trash2 } from 'lucide-react'
 import { AudioRecorder, formatDuration, createAudioURL, revokeAudioURL } from '@/lib/audio-utils'
 import { AudioRecordingState, VoiceUploadResponse } from '@/types/voice-workout'
+import { micErrorMessage, RECORDING_FAILED_MESSAGE } from '@/lib/voiceNote'
 
 interface VoiceRecorderProps {
   onRecordingComplete?: (audioBlob: Blob) => void
@@ -84,7 +85,7 @@ export default function VoiceRecorder({
         setAudioURL('')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start recording')
+      setError(micErrorMessage(err))
     }
   }
 
@@ -103,8 +104,9 @@ export default function VoiceRecorder({
         // Auto-trigger analysis when recording completes
         onRecordingComplete?.(audioBlob)
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to stop recording')
+    } catch {
+      setState(prev => ({ ...prev, isRecording: false, isPaused: false }))
+      setError(RECORDING_FAILED_MESSAGE)
     }
   }
 
@@ -161,7 +163,7 @@ export default function VoiceRecorder({
               className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Mic size={20} />
-              Start Recording
+              {error ? 'Try again' : 'Start Recording'}
             </button>
           ) : (
             <div className="flex items-center gap-2">

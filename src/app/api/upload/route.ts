@@ -3,12 +3,23 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import Anthropic from '@anthropic-ai/sdk'
 import { PromptManager } from '@/lib/prompt-manager'
 
+// Time budget (Phase 6a, Fluid compute on): the function may run 120s.
+// Transcription polling stops 100s after the request started (504 timeout,
+// nothing written), which leaves ~20s for the analysis (capped at 18s, no
+// retries) and the database write. The client stops waiting at 125s.
+export const maxDuration = 120
+const TRANSCRIPTION_BUDGET_MS = 100_000
+const POLL_INTERVAL_MS = 2_000
+const ANALYSIS_TIMEOUT_MS = 18_000
+
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 })
 
-// AssemblyAI transcription function
-async function transcribeWithAssemblyAI(audioFile: File): Promise<string> {
+class TranscriptionTimeout extends Error {}
+
+// AssemblyAI transcription function. Polls every 2s until the deadline.
+async function transcribeWithAssemblyAI(audioFile: File, deadline: number): Promise<string> {
   const ASSEMBLYAI_API_KEY = process.env.ASSEMBLYAI_API_KEY
   
   if (!ASSEMBLYAI_API_KEY) {
@@ -54,10 +65,8 @@ async function transcribeWithAssemblyAI(audioFile: File): Promise<string> {
 
   // Step 3: Poll for completion (AssemblyAI is async)
   let transcriptData
-  let attempts = 0
-  const maxAttempts = 60 // 5 minutes max wait
 
-  while (attempts < maxAttempts) {
+  while (Date.now() < deadline) {
     const statusResponse = await fetch(`https://api.assemblyai.com/v2/transcript/${id}`, {
       headers: {
         'authorization': ASSEMBLYAI_API_KEY,
@@ -76,12 +85,10 @@ async function transcribeWithAssemblyAI(audioFile: File): Promise<string> {
       throw new Error(`AssemblyAI transcript error: ${transcriptData.error}`)
     }
 
-    // Wait 5 seconds before checking again
-    await new Promise(resolve => setTimeout(resolve, 5000))
-    attempts++
+    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS))
   }
 
-  throw new Error('Transcription timed out')
+  throw new TranscriptionTimeout('Transcription did not finish in time')
 }
 
 // Process a transcript into the stored workout_analysis. Never throws and
@@ -112,7 +119,7 @@ ${transcript}`;
           content: WORKOUT_ANALYSIS_PROMPT
         }
       ]
-    });
+    }, { timeout: ANALYSIS_TIMEOUT_MS, maxRetries: 0 });
 
     const analysisText = completion.content[0]?.type === 'text' ? completion.content[0].text : '';
 
@@ -140,6 +147,7 @@ ${transcript}`;
 }
 
 export async function POST(request: NextRequest) {
+  const transcriptionDeadline = Date.now() + TRANSCRIPTION_BUDGET_MS
   try {
     // Get auth token from header
     const authHeader = request.headers.get('authorization')
@@ -189,9 +197,12 @@ export async function POST(request: NextRequest) {
     // Transcribe audio with AssemblyAI. On failure nothing is written.
     let transcription: string
     try {
-      transcription = await transcribeWithAssemblyAI(audioFile)
+      transcription = await transcribeWithAssemblyAI(audioFile, transcriptionDeadline)
     } catch (transcriptionError) {
       console.error('AssemblyAI transcription failed:', transcriptionError)
+      if (transcriptionError instanceof TranscriptionTimeout) {
+        return NextResponse.json({ error: 'timeout' }, { status: 504 })
+      }
       return NextResponse.json({ error: 'transcription_failed' }, { status: 502 })
     }
 
