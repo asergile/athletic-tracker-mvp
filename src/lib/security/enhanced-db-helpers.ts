@@ -552,18 +552,21 @@ async function updateWorkout(id: string, updateData: Partial<WorkoutData>): Prom
   }
 }
 
-async function deleteWorkout(id: string): Promise<DatabaseResponse<null>> {
+// Returns how many rows were deleted (0 when the workout was already gone or
+// the delete was blocked), so the caller can tell those apart from a success.
+async function deleteWorkout(id: string): Promise<DatabaseResponse<number>> {
   try {
     const { data: { user }, error: userError }: AuthResponse = await supabase.auth.getUser()
     if (userError || !user) {
       return { data: null, error: new Error('Authentication required') }
     }
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('workouts')
       .delete()
       .eq('id', id)
       .eq('user_id', user.id)
+      .select('id')
 
     if (error) {
       console.error('Enhanced security - delete workout error:', {
@@ -574,7 +577,7 @@ async function deleteWorkout(id: string): Promise<DatabaseResponse<null>> {
       return { data: null, error: new Error('Unable to delete workout') }
     }
 
-    return { data: null, error: null }
+    return { data: data ? data.length : 0, error: null }
   } catch (err: any) {
     const secureError = formatSecureError(err, 'deleting workout');
     return { data: null, error: new Error(secureError) }

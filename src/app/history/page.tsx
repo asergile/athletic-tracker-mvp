@@ -11,6 +11,8 @@ import FeedbackButton from '@/components/FeedbackButton'
 import StandardNavigation from '@/components/StandardNavigation'
 import MonthCalendar from '@/components/MonthCalendar'
 import WeekStrip from '@/components/WeekStrip'
+import DeleteWorkoutConfirm from '@/components/DeleteWorkoutConfirm'
+import { deleteOutcome, workoutSummaryLine } from '@/lib/workoutDelete'
 import { formatTotalTime, getLocalDateString } from '@/lib/utils'
 import {
   buildMonthCalendar,
@@ -82,6 +84,11 @@ export default function HistoryPage(): React.ReactElement {
   const [error, setError] = useState<string>('')
   const [editingWorkout, setEditingWorkout] = useState<EditingWorkout | null>(null)
   const [isUpdating, setIsUpdating] = useState<boolean>(false)
+  // Delete workout (W1-W3): the confirm replaces the edit modal's content
+  const [confirmingDelete, setConfirmingDelete] = useState<boolean>(false)
+  const [isDeleting, setIsDeleting] = useState<boolean>(false)
+  const [deleteFailed, setDeleteFailed] = useState<boolean>(false)
+  const deletingRef = useRef<boolean>(false)
 
   // Month calendar state (all dates are local 'YYYY-MM-DD' strings)
   const today = useMemo(() => getLocalDateString(), [])
@@ -105,7 +112,9 @@ export default function HistoryPage(): React.ReactElement {
     setIsLoading(true)
     try {
       const response = await dbHelpers.getUserWorkouts()
-      if (response.data) {
+      // getUserWorkouts returns [] with an error rather than throwing: keep the
+      // current list when the reload failed instead of emptying the page.
+      if (!response.error && response.data) {
         setWorkouts(response.data)
       }
     } catch (error) {
@@ -213,6 +222,8 @@ export default function HistoryPage(): React.ReactElement {
       distanceUnit: workout.distance_unit || 'miles'
     })
     setError('')
+    setConfirmingDelete(false)
+    setDeleteFailed(false)
   }
 
   const handleUpdateWorkout = async (): Promise<void> => {
@@ -251,9 +262,60 @@ export default function HistoryPage(): React.ReactElement {
     }
   }
 
+  // The confirm summarizes the workout as saved, not the form's unsaved edits.
+  const savedWorkout: Workout | null = editingWorkout
+    ? workouts.find(w => w.id === editingWorkout.id) ?? {
+        ...editingWorkout,
+        duration: Number(editingWorkout.duration),
+        distance: editingWorkout.distance ? Number(editingWorkout.distance) : undefined
+      }
+    : null
+  const deleteTitle = (w: Workout | null): string => {
+    if (!w) return ''
+    const feel = ratingLabels[w.rating]
+    return feel ? `${w.workout_type} · ${feel.emoji} ${feel.label}` : w.workout_type
+  }
+
   const handleCancelEdit = (): void => {
     setEditingWorkout(null)
     setError('')
+    setConfirmingDelete(false)
+    setDeleteFailed(false)
+  }
+
+  // Delete: success closes the modal and the month list reloads (calendar
+  // squares and the selected day follow the list). A failure (W3) keeps the
+  // modal open. 0 rows deleted means reload: gone = success, still listed = W3.
+  const handleConfirmDelete = async (): Promise<void> => {
+    if (!editingWorkout || deletingRef.current) return
+    const id = editingWorkout.id
+    deletingRef.current = true
+    setIsDeleting(true)
+    setDeleteFailed(false)
+    try {
+      const del = await dbHelpers.deleteWorkout(id)
+      let reload: Awaited<ReturnType<typeof dbHelpers.getUserWorkouts>> | null = null
+      if (!del.error) {
+        reload = await dbHelpers.getUserWorkouts()
+      }
+      const outcome = deleteOutcome(id, del, reload)
+      if (outcome === 'deleted') {
+        if (reload && !reload.error && reload.data) {
+          setWorkouts(reload.data)
+        } else {
+          setWorkouts(prev => prev.filter(w => w.id !== id))
+        }
+        setEditingWorkout(null)
+        setConfirmingDelete(false)
+      } else {
+        setDeleteFailed(true)
+      }
+    } catch {
+      setDeleteFailed(true)
+    } finally {
+      deletingRef.current = false
+      setIsDeleting(false)
+    }
   }
 
   if (loading || !isHydrated) {
@@ -457,6 +519,17 @@ export default function HistoryPage(): React.ReactElement {
       {editingWorkout && (
         <div className="fixed inset-0 flex items-center justify-center z-50 bg-black bg-opacity-50">
           <div className="bg-white rounded-3xl p-6 m-6 w-full max-w-md max-h-[90vh] overflow-y-auto">
+            {confirmingDelete ? (
+              <DeleteWorkoutConfirm
+                title={deleteTitle(savedWorkout)}
+                summary={savedWorkout ? workoutSummaryLine(savedWorkout) : ''}
+                deleting={isDeleting}
+                failed={deleteFailed}
+                onKeep={() => { setConfirmingDelete(false); setDeleteFailed(false) }}
+                onDelete={handleConfirmDelete}
+              />
+            ) : (
+            <>
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-xl font-bold text-gray-800">Edit Workout</h3>
               <button
@@ -588,6 +661,19 @@ export default function HistoryPage(): React.ReactElement {
                 )}
               </button>
             </div>
+
+            {/* W1: delete link under a divider */}
+            <div className="mt-6 border-t border-gray-100 pt-4 text-center">
+              <button
+                onClick={() => { setConfirmingDelete(true); setDeleteFailed(false); setError('') }}
+                disabled={isUpdating}
+                className="text-sm font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
+              >
+                Delete workout
+              </button>
+            </div>
+            </>
+            )}
           </div>
         </div>
       )}

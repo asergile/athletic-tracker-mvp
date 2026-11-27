@@ -1,6 +1,6 @@
 # CLAUDE.md — PBGB
 
-**Last reviewed:** 2026-11-08
+**Last reviewed:** 2026-11-27
 
 Read this first in every session.
 
@@ -33,10 +33,11 @@ Anything in `archive/` is history, not current state.
 - Calendar dates are `'YYYY-MM-DD'` strings from `getLocalDateString()`, compared as strings. Never derive a calendar date from `toISOString()`.
 - Each module is a single `.ts`/`.tsx` file. Never add a `.js` file next to a `.ts` one: Next and Vitest resolve `.js` first.
 - New tables get no grants by default. Each migration grants `authenticated` exactly what its RLS policies allow (see migrations 04 and 05); `anon` gets nothing.
-- Text is stored as typed, with no HTML escaping; React escapes it on render. Never render stored text as HTML.
+- Text is stored as typed, with no HTML escaping; React escapes it on render. Never render stored or model-generated text as HTML (no `dangerouslySetInnerHTML`); journal entries go through `src/lib/journalEntry.ts`, which turns the prompt's markdown subset into React elements.
 - Checks before a commit: `npm test`, `npm run type-check` and `npm run lint`. `next build` (and so every Vercel deploy) fails on lint errors; warnings are allowed.
 - If a failure state is known (an error with nowhere to show, a stuck spinner, a double tap), handle it before it ships instead of noting it.
 - Workouts load capped at the newest 500. Anything that spans a long period says when its numbers may be incomplete.
+- `dbHelpers` functions return `{ data, error }` instead of throwing, and list functions return `[]` with the error. Check `error` before replacing state, or a failed reload empties the screen.
 - Commands for Alain: zsh, no inline `#` comments in command blocks, always start with `cd ~/Projects/athletic-tracker-mvp`. Add files to commits by name.
 - On Android, test staging with the deployment URL from the Vercel dashboard, not the git-staging alias.
 
