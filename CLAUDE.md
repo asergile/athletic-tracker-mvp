@@ -23,6 +23,7 @@ Anything in `archive/` is history, not current state.
 
 - Propose before changing code or files, and wait for explicit approval. Bug reports and screenshots are for discussion, not automatic fixes.
 - Alain runs all git operations. Propose commit messages; never commit or push.
+- Commit messages: summary line and bullets only. No Co-Authored-By, Claude-Session or "Generated with Claude Code" lines in commit messages or PR descriptions.
 - `staging` is the deploy branch. Vercel builds every push to `staging`. Promotion to production is a manual step in the Vercel dashboard. `main` was retired on 2026-11-08.
 - Database changes follow the migrations workflow in the tech spec: draft, approve, apply, then move into `supabase/migrations/` with a rollback.
 - "Let's put a pin in that" means: add the item to `project-docs/pinned-items.md` (date, issue, cause, proposed fix, files) and carry on with the current task.
