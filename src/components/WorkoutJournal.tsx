@@ -1,7 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef, useState } from 'react'
-import { Edit2 } from 'lucide-react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import VoiceRecorder from './VoiceRecorder'
 import { JournalEntryBody } from './JournalEntry'
@@ -17,7 +16,7 @@ export interface WorkoutJournalProps {
     workout_analysis?: any
   }
   /** Called after a successful upload or edit so the page can reload its workouts. */
-  onChanged?: () => void | Promise<void>
+  onChanged?: () => unknown
 }
 
 /**
@@ -44,6 +43,10 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
   const [editedTranscription, setEditedTranscription] = useState<string>('')
   const [isEditingAnalysis, setIsEditingAnalysis] = useState(false)
   const [editedAnalysis, setEditedAnalysis] = useState<string>('')
+  // Voice note shows 2 lines until "Show more"; the journal entry always shows in full.
+  const [noteExpanded, setNoteExpanded] = useState(false)
+  const [noteOverflows, setNoteOverflows] = useState(false)
+  const noteRef = useRef<HTMLParagraphElement>(null)
 
   // Follow the saved row when the page reloads it or shows another workout.
   // Old rows may hold failure text instead of a note; isRealVoiceNote treats
@@ -52,6 +55,21 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
     setTranscriptionResult(workout.voice_transcription || '')
     setWorkoutAnalysis(workout.workout_analysis || null)
   }, [workoutId, workout.voice_transcription, workout.workout_analysis])
+
+  // Collapse again when a different workout is shown.
+  useEffect(() => {
+    setNoteExpanded(false)
+  }, [workoutId])
+
+  // "Show more" only when the note is longer than 2 lines (measured while clamped).
+  useLayoutEffect(() => {
+    const el = noteRef.current
+    if (!el || noteExpanded) return
+    const measure = () => setNoteOverflows(el.scrollHeight > el.clientHeight + 1)
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [transcriptionResult, noteExpanded, isEditing])
 
   const refresh = async () => {
     if (onChanged) await onChanged()
@@ -261,10 +279,14 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
   const hasVoiceNote = isRealVoiceNote(transcriptionResult)
   const journalView = hasVoiceNote ? analysisView(workoutAnalysis) : 'none'
 
+  const card = 'bg-white rounded-2xl px-5 py-4 shadow-lg'
+  const heading = 'text-base font-bold text-gray-800'
+  const editLink = 'text-sm font-semibold text-blue-600 hover:text-blue-700 disabled:opacity-50 touch-manipulation'
+
   return (
-    <>
+    <div className="space-y-3">
       {error && (
-        <div className="bg-red-500 bg-opacity-10 border border-red-500 border-opacity-30 rounded-xl p-4 mb-6">
+        <div className="bg-red-500 bg-opacity-10 border border-red-500 border-opacity-30 rounded-xl p-4">
           <p className="text-red-200">{error}</p>
         </div>
       )}
@@ -272,8 +294,8 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
       {/* Voice Recording Section - shown until there's a real voice note
           (old rows holding failure text count as "no voice note yet") */}
       {!hasVoiceNote && (
-        <div className="bg-white rounded-2xl p-6 shadow-xl mb-8">
-          <h3 className="text-xl font-bold text-gray-800 mb-4">Add a voice note</h3>
+        <div className={card}>
+          <h3 className={`${heading} mb-3`}>Add a voice note</h3>
 
           {isUploading && (
             <div className="mb-4 p-3 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg">
@@ -307,17 +329,16 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
 
       {/* Transcription Result */}
       {hasVoiceNote && (
-        <div className="bg-white rounded-2xl p-6 shadow-xl mb-8">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-xl font-bold text-gray-800">Your voice note</h3>
+        <div className={card}>
+          <div className="flex justify-between items-center mb-2">
+            <h3 className={heading}>Your voice note</h3>
             {!isEditing && (
               <button
                 onClick={handleEditTranscription}
-                className="flex items-center space-x-2 px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+                className={editLink}
                 disabled={isUploading}
               >
-                <Edit2 className="w-4 h-4" />
-                <span>Edit & Re-analyze</span>
+                Edit
               </button>
             )}
           </div>
@@ -348,26 +369,40 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
               </div>
             </div>
           ) : (
-            <div className="p-4 bg-green-50 border border-green-200 rounded">
-              <p className="text-green-800">{transcriptionResult}</p>
-            </div>
+            <>
+              <p
+                ref={noteRef}
+                className={`text-[15px] leading-relaxed text-gray-700${noteExpanded ? '' : ' line-clamp-2'}`}
+              >
+                {transcriptionResult}
+              </p>
+              {(noteOverflows || noteExpanded) && (
+                <button
+                  type="button"
+                  onClick={() => setNoteExpanded(!noteExpanded)}
+                  aria-expanded={noteExpanded}
+                  className="mt-1 text-sm font-semibold text-blue-600 hover:text-blue-700 touch-manipulation"
+                >
+                  {noteExpanded ? 'Show less' : 'Show more'}
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
 
       {/* Journal entry */}
       {journalView !== 'none' && (
-        <div className="bg-white rounded-2xl p-6 shadow-xl mb-8">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-xl font-bold text-gray-800">Journal entry</h3>
+        <div className={card}>
+          <div className="flex justify-between items-center mb-2">
+            <h3 className={heading}>Journal entry</h3>
             {!isEditingAnalysis && journalView === 'entry' && (
               <button
                 onClick={handleEditAnalysis}
-                className="flex items-center space-x-2 px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+                className={editLink}
                 disabled={isUploading}
               >
-                <Edit2 className="w-4 h-4" />
-                <span>Edit Analysis</span>
+                Edit
               </button>
             )}
           </div>
@@ -408,6 +443,6 @@ export default function WorkoutJournal({ workout, onChanged }: WorkoutJournalPro
           )}
         </div>
       )}
-    </>
+    </div>
   )
 }

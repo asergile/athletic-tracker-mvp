@@ -1,6 +1,6 @@
 import React from 'react'
 import Link from 'next/link'
-import { BarChart3, ChevronLeft, ChevronRight } from 'lucide-react'
+import { BarChart3, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react'
 import type { CalendarDay, MonthSummary } from '../lib/activityGrid'
 import { feelStyle } from '../lib/feelColors'
 import { useHorizontalSwipe } from '../hooks/useHorizontalSwipe'
@@ -29,7 +29,9 @@ export const DayCell: React.FC<{
   dimmed?: boolean
   onSelect: (date: string) => void
   tone?: CalendarTone
-}> = ({ day, selected, dimmed = false, onSelect, tone = 'purple' }) => {
+  /** False makes a past day non-tappable (Journal: days without an entry). */
+  selectable?: boolean
+}> = ({ day, selected, dimmed = false, onSelect, tone = 'purple', selectable = true }) => {
   if (!day) return <div className="h-8 w-8" aria-hidden="true" />
 
   const style = feelStyle(day.ratings)
@@ -51,7 +53,7 @@ export const DayCell: React.FC<{
   return (
     <button
       type="button"
-      disabled={day.isFuture}
+      disabled={day.isFuture || !selectable}
       onClick={(e) => {
         e.stopPropagation()
         onSelect(day.date)
@@ -126,6 +128,10 @@ interface MonthCalendarProps {
   onNextMonth: () => void
   canNextMonth: boolean
   tone?: CalendarTone
+  /** Journal only: a handle at the bottom that folds the month back to one week. */
+  onCollapse?: () => void
+  /** Journal only: which days can be tapped (days with an entry). Default: all past days. */
+  isSelectable?: (date: string) => boolean
 }
 
 /** History month calendar card (wireframe B2.3), Monday-first. */
@@ -138,7 +144,9 @@ const MonthCalendar: React.FC<MonthCalendarProps> = ({
   onPrevMonth,
   onNextMonth,
   canNextMonth,
-  tone = 'purple'
+  tone = 'purple',
+  onCollapse,
+  isSelectable
 }) => {
   const swipe = useHorizontalSwipe(
     () => { if (canNextMonth) onNextMonth() },
@@ -174,11 +182,22 @@ const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 selected={!!day && day.date === selectedDate}
                 onSelect={onSelectDate}
                 tone={tone}
+                selectable={!day || !isSelectable || isSelectable(day.date)}
               />
             ))}
           </div>
         ))}
       </div>
+      {onCollapse && (
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label="Show one week"
+          className={`-mb-2 mt-2 flex w-full items-center justify-center py-1.5 ${CALENDAR_TONES[tone].text} hover:text-white`}
+        >
+          <ChevronUp className="h-5 w-5" />
+        </button>
+      )}
     </div>
   )
 }

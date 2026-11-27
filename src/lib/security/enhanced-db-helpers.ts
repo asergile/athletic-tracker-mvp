@@ -469,6 +469,46 @@ async function getUserWorkouts(limit: number = 500): Promise<DatabaseArrayRespon
   }
 }
 
+const WORKOUT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * One of the signed-in user's workouts by id (the Journal uses it for links to
+ * a workout older than the newest 500). { data: null, error: null } means it
+ * doesn't exist or isn't theirs; error means the lookup itself failed.
+ */
+async function getWorkout(id: string): Promise<DatabaseResponse<Workout>> {
+  try {
+    if (typeof id !== 'string' || !WORKOUT_ID_RE.test(id)) {
+      return { data: null, error: null }
+    }
+
+    const { data: { user }, error: userError }: AuthResponse = await supabase.auth.getUser()
+    if (userError || !user) {
+      return { data: null, error: new Error('Authentication required') }
+    }
+
+    const { data, error } = await supabase
+      .from('workouts')
+      .select('*')
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    if (error) {
+      console.error('Enhanced security - get workout error:', {
+        code: error.code,
+        message: error.message?.substring(0, 100)
+      });
+      return { data: null, error: new Error('Unable to retrieve workout') }
+    }
+
+    return { data: data || null, error: null }
+  } catch (err: any) {
+    const secureError = formatSecureError(err, 'retrieving workout');
+    return { data: null, error: new Error(secureError) }
+  }
+}
+
 async function submitFeedback(feedbackData: FeedbackData): Promise<DatabaseResponse<any>> {
   try {
     const { data: { user }, error: userError }: AuthResponse = await supabase.auth.getUser()
@@ -1358,6 +1398,7 @@ export const dbHelpers = {
   // Phase 1: Core Workout Functions
   createWorkout,
   getUserWorkouts,
+  getWorkout,
   updateWorkout,
   deleteWorkout,
   // Phase 2: Statistics & Settings

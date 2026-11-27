@@ -25,6 +25,8 @@ interface WeekStripProps {
    * to the top when the page scrolls.
    */
   placement?: 'pinned' | 'inline'
+  /** Journal only: which days can be tapped (days with an entry). Default: all past days. */
+  isSelectable?: (date: string) => boolean
 }
 
 /**
@@ -47,7 +49,8 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
     canNextWeek,
     onExpand,
     tone = 'purple',
-    placement = 'pinned'
+    placement = 'pinned',
+    isSelectable
   },
   ref
 ) {
@@ -88,6 +91,7 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
               dimmed={day.month !== month}
               onSelect={onSelectDate}
               tone={tone}
+              selectable={!isSelectable || isSelectable(day.date)}
             />
           ))}
         </div>

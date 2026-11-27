@@ -483,7 +483,9 @@ export default function VoiceAnalysisPage() {
         )}
 
         {workout && (
-          <WorkoutJournal workout={workout} onChanged={loadWorkoutAndVoiceWorkouts} />
+          <div className="mb-8">
+            <WorkoutJournal workout={workout} onChanged={loadWorkoutAndVoiceWorkouts} />
+          </div>
         )}
 
         {/* Back to Dashboard Button */}
