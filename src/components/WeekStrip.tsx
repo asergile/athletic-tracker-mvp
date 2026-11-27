@@ -2,7 +2,7 @@ import React, { forwardRef } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { CalendarDay } from '../lib/activityGrid'
 import { useHorizontalSwipe } from '../hooks/useHorizontalSwipe'
-import { DayCell, MonthNav, TrendsButton, WeekdayHeader } from './MonthCalendar'
+import { CALENDAR_TONES, CalendarTone, DayCell, MonthNav, TrendsButton, WeekdayHeader } from './MonthCalendar'
 
 interface WeekStripProps {
   title: string
@@ -18,6 +18,13 @@ interface WeekStripProps {
   onNextWeek: () => void
   canNextWeek: boolean
   onExpand: () => void
+  tone?: CalendarTone
+  /**
+   * 'pinned' (History): fixed to the top of the screen, shown once the list is
+   * scrolled. 'inline' (Journal): sits in the page under the title and sticks
+   * to the top when the page scrolls.
+   */
+  placement?: 'pinned' | 'inline'
 }
 
 /**
@@ -38,7 +45,9 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
     onPrevWeek,
     onNextWeek,
     canNextWeek,
-    onExpand
+    onExpand,
+    tone = 'purple',
+    placement = 'pinned'
   },
   ref
 ) {
@@ -50,12 +59,14 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
   return (
     <div
       ref={ref}
-      className="fixed inset-x-0 top-0 z-30 px-4"
-      style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}
+      className={placement === 'pinned' ? 'fixed inset-x-0 top-0 z-30 px-4' : 'sticky z-30'}
+      style={placement === 'pinned'
+        ? { paddingTop: 'max(8px, env(safe-area-inset-top))' }
+        : { top: 'max(8px, env(safe-area-inset-top))' }}
     >
       <div
         {...swipe}
-        className="rounded-xl bg-purple-950/95 backdrop-blur-md shadow-lg px-3 pt-2"
+        className={`rounded-xl ${CALENDAR_TONES[tone].strip} backdrop-blur-md shadow-lg px-3 pt-2`}
       >
         <div className="flex items-center justify-between">
           <MonthNav
@@ -67,7 +78,7 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
           />
           <TrendsButton />
         </div>
-        <WeekdayHeader />
+        <WeekdayHeader tone={tone} />
         <div className="mt-2 grid grid-cols-7 justify-items-center">
           {days.map(day => (
             <DayCell
@@ -76,6 +87,7 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
               selected={day.date === selectedDate}
               dimmed={day.month !== month}
               onSelect={onSelectDate}
+              tone={tone}
             />
           ))}
         </div>
@@ -83,7 +95,7 @@ const WeekStrip = forwardRef<HTMLDivElement, WeekStripProps>(function WeekStrip(
           type="button"
           onClick={onExpand}
           aria-label="Show the whole month"
-          className="flex w-full items-center justify-center py-1.5 text-purple-200 hover:text-white"
+          className={`flex w-full items-center justify-center py-1.5 ${CALENDAR_TONES[tone].text} hover:text-white`}
         >
           <ChevronDown className="h-5 w-5" />
         </button>

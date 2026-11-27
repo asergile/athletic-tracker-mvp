@@ -8,6 +8,18 @@ import { formatTotalTime } from '../lib/utils'
 
 export const WEEKDAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
 
+/**
+ * Page color for the calendar's light text and the week strip's background.
+ * History is purple; the Journal is teal. Class names are written out in full
+ * so Tailwind keeps them.
+ */
+export type CalendarTone = 'purple' | 'teal'
+
+export const CALENDAR_TONES: Record<CalendarTone, { text: string; strip: string }> = {
+  purple: { text: 'text-purple-200', strip: 'bg-purple-950/95' },
+  teal: { text: 'text-cyan-200', strip: 'bg-cyan-950/95' }
+}
+
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** 32px rounded-square day cell, shared by the month calendar and the week strip. */
@@ -16,7 +28,8 @@ export const DayCell: React.FC<{
   selected: boolean
   dimmed?: boolean
   onSelect: (date: string) => void
-}> = ({ day, selected, dimmed = false, onSelect }) => {
+  tone?: CalendarTone
+}> = ({ day, selected, dimmed = false, onSelect, tone = 'purple' }) => {
   if (!day) return <div className="h-8 w-8" aria-hidden="true" />
 
   const style = feelStyle(day.ratings)
@@ -26,7 +39,7 @@ export const DayCell: React.FC<{
   } else if (day.isFuture) {
     look = 'border border-white/[0.08] text-white/30'
   } else {
-    look = day.isToday ? 'text-white font-bold' : 'text-purple-200'
+    look = day.isToday ? 'text-white font-bold' : CALENDAR_TONES[tone].text
   }
   // outline (not ring) so the gap between cell and ring shows the card behind it
   const ring = selected
@@ -93,10 +106,10 @@ export const TrendsButton: React.FC = () => (
   </Link>
 )
 
-export const WeekdayHeader: React.FC = () => (
+export const WeekdayHeader: React.FC<{ tone?: CalendarTone }> = ({ tone = 'purple' }) => (
   <div className="grid grid-cols-7 justify-items-center">
     {WEEKDAY_LABELS.map((label, i) => (
-      <div key={i} className="text-[11px] font-semibold text-purple-200">
+      <div key={i} className={`text-[11px] font-semibold ${CALENDAR_TONES[tone].text}`}>
         {label}
       </div>
     ))}
@@ -112,6 +125,7 @@ interface MonthCalendarProps {
   onPrevMonth: () => void
   onNextMonth: () => void
   canNextMonth: boolean
+  tone?: CalendarTone
 }
 
 /** History month calendar card (wireframe B2.3), Monday-first. */
@@ -123,7 +137,8 @@ const MonthCalendar: React.FC<MonthCalendarProps> = ({
   onSelectDate,
   onPrevMonth,
   onNextMonth,
-  canNextMonth
+  canNextMonth,
+  tone = 'purple'
 }) => {
   const swipe = useHorizontalSwipe(
     () => { if (canNextMonth) onNextMonth() },
@@ -140,7 +155,7 @@ const MonthCalendar: React.FC<MonthCalendarProps> = ({
         <TrendsButton />
       </div>
 
-      <p className="px-2 mb-3 text-sm text-purple-200">
+      <p className={`px-2 mb-3 text-sm ${CALENDAR_TONES[tone].text}`}>
         {plural(summary.days, 'day')}
         <span className="mx-2 text-white/30">|</span>
         {plural(summary.workouts, 'workout')}
@@ -148,7 +163,7 @@ const MonthCalendar: React.FC<MonthCalendarProps> = ({
         {formatTotalTime(summary.minutes)}
       </p>
 
-      <WeekdayHeader />
+      <WeekdayHeader tone={tone} />
       <div className="mt-2 space-y-2">
         {weeks.map((week, i) => (
           <div key={i} className="grid grid-cols-7 justify-items-center">
@@ -158,6 +173,7 @@ const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 day={day}
                 selected={!!day && day.date === selectedDate}
                 onSelect={onSelectDate}
+                tone={tone}
               />
             ))}
           </div>
