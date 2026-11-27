@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { Mic, Plus } from 'lucide-react'
+import { Edit, Mic, Plus } from 'lucide-react'
 import { useAuth } from '@/lib/AuthContext'
 import AuthScreen from '@/components/AuthScreen'
 import LoadingScreen from '@/components/LoadingScreen'
@@ -11,6 +11,7 @@ import StandardNavigation from '@/components/StandardNavigation'
 import MonthCalendar from '@/components/MonthCalendar'
 import WeekStrip from '@/components/WeekStrip'
 import WorkoutJournal from '@/components/WorkoutJournal'
+import EditWorkoutModal, { WorkoutUpdate } from '@/components/EditWorkoutModal'
 import { dbHelpers } from '@/lib/security/enhanced-db-helpers'
 import { feelStyle } from '@/lib/feelColors'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
@@ -81,6 +82,7 @@ export default function JournalPage(): React.ReactElement {
   const [expanded, setExpanded] = useState<boolean>(false)
   const [month, setMonth] = useState<string>(monthOf(today))
   const [linkProblem, setLinkProblem] = useState<string>('')
+  const [editingWorkout, setEditingWorkout] = useState<Workout | null>(null)
   const openedRef = useRef(false)
   const dayRef = useRef<HTMLDivElement>(null)
   const stripRef = useRef<HTMLDivElement>(null)
@@ -223,6 +225,20 @@ export default function JournalPage(): React.ReactElement {
     daySwipe.onTouchStart(e)
   }
 
+  // Edit (shared with History). A save follows the workout if its date
+  // changed; if the reload fails, the edit is applied to what's shown.
+  const handleSaved = async (edited: Workout, update: WorkoutUpdate): Promise<void> => {
+    const ok = await loadWorkouts()
+    if (!ok) setWorkouts(prev => prev.map(w => (w.id === edited.id ? { ...w, ...update } : w)))
+    if (update.date !== edited.date) showDate(update.date)
+  }
+
+  // A delete leaves the day; the empty-day effect moves to the nearest entry.
+  const handleDeleted = (id: string): void => {
+    setWorkouts(prev => prev.filter(w => w.id !== id))
+    if (focusWorkoutId === id) setFocusWorkoutId(null)
+  }
+
   const openMonth = (target: string): void => {
     setMonth(target)
     setExpanded(true)
@@ -342,6 +358,15 @@ export default function JournalPage(): React.ReactElement {
                         <p className="truncate text-[17px] font-bold text-gray-900">{w.workout_type}</p>
                         <p className="text-sm font-medium text-gray-500">{workoutLine(w)}</p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingWorkout(w)}
+                        className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-gray-100 transition-all hover:bg-gray-200"
+                        title="Edit workout"
+                        aria-label="Edit workout"
+                      >
+                        <Edit className="h-5 w-5 text-gray-600" />
+                      </button>
                     </div>
                     <WorkoutJournal workout={w} onChanged={loadWorkouts} />
                   </div>
@@ -357,6 +382,16 @@ export default function JournalPage(): React.ReactElement {
           </>
         )}
       </div>
+
+      {/* Outside the day's swipe area, so touches in the form don't change the day. */}
+      {editingWorkout && (
+        <EditWorkoutModal
+          workout={editingWorkout}
+          onClose={() => setEditingWorkout(null)}
+          onSaved={(update) => handleSaved(editingWorkout, update)}
+          onDeleted={() => handleDeleted(editingWorkout.id)}
+        />
+      )}
 
       <FeedbackButton />
     </div>
