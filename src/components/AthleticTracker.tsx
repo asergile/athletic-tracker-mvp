@@ -963,7 +963,7 @@ const AthleticTracker: React.FC = () => {
 
       if (outcome.ok) {
         lastRecordingRef.current = null;
-        window.location.href = `/voice-analysis/${lastLoggedWorkoutId}`;
+        window.location.href = `/journal?workout=${lastLoggedWorkoutId}`;
         return;
       }
       setVoiceError({ kind: outcome.kind, message: outcome.message });

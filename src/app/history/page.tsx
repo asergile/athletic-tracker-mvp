@@ -13,6 +13,7 @@ import MonthCalendar from '@/components/MonthCalendar'
 import WeekStrip from '@/components/WeekStrip'
 import EditWorkoutModal, { RatingConfig, ratingLabels } from '@/components/EditWorkoutModal'
 import { formatTotalTime, getLocalDateString } from '@/lib/utils'
+import { isRealVoiceNote } from '@/lib/journalEntry'
 import {
   buildMonthCalendar,
   buildWeek,
@@ -53,6 +54,10 @@ export default function HistoryPage(): React.ReactElement {
   // State
   const [workouts, setWorkouts] = useState<Workout[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  // The first load failed: show an error with Try again, not an empty month.
+  // A failed reload (after an edit) keeps the list that's shown.
+  const [loadFailed, setLoadFailed] = useState<boolean>(false)
+  const hasLoadedRef = useRef<boolean>(false)
   const [error, setError] = useState<string>('')
   // The workout open in the Edit Workout modal (shared with the Journal)
   const [editingWorkout, setEditingWorkout] = useState<Workout | null>(null)
@@ -83,10 +88,14 @@ export default function HistoryPage(): React.ReactElement {
       // current list when the reload failed instead of emptying the page.
       if (!response.error && response.data) {
         setWorkouts(response.data)
+        hasLoadedRef.current = true
+        setLoadFailed(false)
+      } else if (!hasLoadedRef.current) {
+        setLoadFailed(true)
       }
     } catch (error) {
       console.error('Error loading workouts:', error)
-      setError('Failed to load workouts')
+      if (!hasLoadedRef.current) setLoadFailed(true)
     } finally {
       setIsLoading(false)
     }
@@ -176,9 +185,10 @@ export default function HistoryPage(): React.ReactElement {
     }
   }, [collapsed, selectedDate])
   
-  // Voice analysis navigation
-  const handleVoiceAnalysis = (workoutId: string): void => {
-    router.push(`/voice-analysis/${workoutId}`)
+  // Journal: opens on this workout's entry, or with the recorder when it has
+  // no voice note yet.
+  const handleOpenJournal = (workout: Workout): void => {
+    router.push(`/journal?date=${workout.date}&workout=${workout.id}`)
   }
 
   // Edit workout: the shared modal owns the form, saving and delete
@@ -199,6 +209,33 @@ export default function HistoryPage(): React.ReactElement {
   // Data loads only once there is a user, so check this after the sign-in screen.
   if (isLoading) {
     return <LoadingScreen />
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
+        <div className="px-4 pt-12 pb-6">
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h1 className="text-2xl font-bold text-white mb-1">History</h1>
+              <p className="text-purple-200 text-sm">Every workout</p>
+            </div>
+            <StandardNavigation currentPage="history" />
+          </div>
+          <div className="rounded-2xl bg-white/10 p-5 text-center">
+            <p className="text-white font-semibold mb-3">Couldn&apos;t load your workouts.</p>
+            <button
+              type="button"
+              onClick={loadWorkouts}
+              className="rounded-xl bg-white/20 px-5 py-2.5 text-sm font-semibold text-white hover:bg-white/30 touch-manipulation"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+        <FeedbackButton />
+      </div>
+    )
   }
 
   return (
@@ -278,7 +315,7 @@ export default function HistoryPage(): React.ReactElement {
               dateLabel = `${dayOfWeek}, ${monthDay}`
             }
             
-            const hasVoiceData = workout.voice_transcription || workout.workout_analysis
+            const hasVoiceData = isRealVoiceNote(workout.voice_transcription)
 
             return (
               <div
@@ -292,7 +329,7 @@ export default function HistoryPage(): React.ReactElement {
                 {/* Action Buttons - Bigger and better positioned */}
                 <div className="absolute top-4 right-4 flex space-x-3 z-10">
                   <button
-                    onClick={() => handleVoiceAnalysis(workout.id)}
+                    onClick={() => handleOpenJournal(workout)}
                     className="w-12 h-12 bg-gray-100 hover:bg-gray-200 rounded-xl flex items-center justify-center transition-all relative"
                     title={hasVoiceData ? "View journal entry" : "Add journal entry"}
                   >

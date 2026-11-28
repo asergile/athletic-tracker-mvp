@@ -121,7 +121,7 @@ You are a swimming workout processor...
 
 1. **Edit the prompt file** directly
 2. **Record a test voice note** through the app
-3. **Check the analysis output** in `/voice-analysis/[workoutId]`
+3. **Check the analysis output** in the Journal (`/journal?workout=<workoutId>`)
 4. **Iterate** until satisfied with results
 
 ## Current Implementation

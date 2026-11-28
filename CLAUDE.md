@@ -35,6 +35,7 @@ Anything in `archive/` is history, not current state.
 - Each module is a single `.ts`/`.tsx` file. Never add a `.js` file next to a `.ts` one: Next and Vitest resolve `.js` first.
 - New tables get no grants by default. Each migration grants `authenticated` exactly what its RLS policies allow (see migrations 04 and 05); `anon` gets nothing.
 - Text is stored as typed, with no HTML escaping; React escapes it on render. Never render stored or model-generated text as HTML (no `dangerouslySetInnerHTML`); journal entries go through `src/lib/journalEntry.ts`, which turns the prompt's markdown subset into React elements.
+- Whether a workout has a voice note: use `isRealVoiceNote()` from `src/lib/journalEntry.ts`. Older rows hold failure text in `voice_transcription`, so a non-empty field doesn't mean there's a note.
 - Checks before a commit: `npm test`, `npm run type-check` and `npm run lint`. `next build` (and so every Vercel deploy) fails on lint errors; warnings are allowed.
 - If a failure state is known (an error with nowhere to show, a stuck spinner, a double tap), handle it before it ships instead of noting it.
 - Workouts load capped at the newest 500. Anything that spans a long period says when its numbers may be incomplete.
